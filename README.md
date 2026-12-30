@@ -1,0 +1,34 @@
+# 洗碗机助手
+
+用于松下 NP-UW5BH6D 的非官方 Flutter 工具。通过手机拍摄或选择一段面板视频，在设备上判断程序、灯光变化、专用盐提醒及常见异常。无需登录，不向服务器传输视频。系统相机、相册和文件选择器可能保留本地文件或缓存。
+
+## 使用
+
+1. 正对操作面板，从左侧专用盐灯拍到右侧程序键。固定手机，关闭闪光灯，连续拍 5–10 秒。
+2. 选择「拍摄面板视频」或「从相册选择」。至少需要 1 秒，最多分析前 10 秒。
+3. 滑动进度条核对灯框。如果偏移，点「重新定位」，依次点预约时钟和程序九点图标的中心。点灯名可手动修正常亮、闪烁和未亮。
+
+说明书第 5、10–12、14、18–19 页是判断依据。烘干时长不是剩余时间。程序灯常亮不能确认是否已启动。画面反光、手抖、遮挡、过短视频和不支持的编码可能导致误判。报警提示须核对声音、排除历史回显和开机自检。进水无法停止时请关闭进水总阀，不要拔电源插头，联系松下客服。
+
+## 构建与下载
+
+[GitHub Actions](../../actions/workflows/mobile.yml) 在 main 推送后执行检查与测试，再分别在 Linux 和 macOS 上构建。也可以手动运行。登录 GitHub 后，在成功的运行页下方找到 Artifacts。
+
+- **dishwasher-android-test** 包含 APK，适用于 Android 8.1 以上。Release 模式使用临时调试签名，仅供测试。不同运行间签名可能变化，覆盖安装失败时需先卸载旧测试版。
+- **dishwasher-ios-unsigned** 包含未签名的 Runner.app，面向 iOS 13 以上，不能直接安装到 iPhone。真机调试需要在 Mac 上打开 ios/Runner.xcworkspace，选择开发团队和可用的 Bundle ID，在 Xcode 中运行。商店或 TestFlight 发布需要相应的 Apple 开发者资质和签名配置。
+
+开发环境使用 Flutter 3.29.3、Dart 3.7、Android SDK 35 和 JDK 17。iOS 需要 macOS、Xcode 和 CocoaPods。
+
+```sh
+flutter pub get
+flutter analyze
+flutter test
+flutter run
+flutter build apk --release
+# 在 macOS 上
+flutter build ios --release --no-codesign
+```
+
+## 工作原理
+
+原生 MediaMetadataRetriever 和 AVAssetImageGenerator 按时间取样并处理旋转。Dart 用三个印刷按键的边缘分布估计灯位，再比较每个区域的相对亮度和饱和度，检查多帧变化与多灯同步性。界面和规则位于 lib，平台解码位于 MainActivity.kt 和 AppDelegate.swift。测试使用合成信号，仓库不含个人视频、原始说明书或签名私钥。
