@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: mobile-${{ github.ref }}
+  group: mobile-packages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -45,7 +45,7 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
   ios:
-    runs-on: macos-15
+    runs-on: macos-latest
     needs: test
     timeout-minutes: 35
     steps:
@@ -56,7 +56,22 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build ios --release --no-codesign
-      - run: ditto -c -k --keepParent build/ios/iphoneos/Runner.app Runner-unsigned.zip
+      - name: Package unsigned iOS app and IPA
+        run: |
+          set -euo pipefail
+          mkdir -p Payload
+          ditto build/ios/iphoneos/Runner.app Payload/Runner.app
+          test -x Payload/Runner.app/Runner
+          plutil -lint Payload/Runner.app/Info.plist
+          ditto -c -k --norsrc --keepParent Payload/Runner.app Runner-unsigned.zip
+          /usr/bin/zip -qry dishwasher-unsigned.ipa Payload
+          unzip -tq dishwasher-unsigned.ipa
+          unzip -Z1 dishwasher-unsigned.ipa | grep -Fx 'Payload/Runner.app/Runner'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dishwasher-ios-unsigned-ipa
+          path: dishwasher-unsigned.ipa
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: dishwasher-ios-unsigned
