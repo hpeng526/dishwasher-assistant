@@ -12,9 +12,9 @@
 
 ## 构建与下载
 
-[GitHub Actions](../../actions/workflows/mobile.yml) 在 main 推送后执行检查与测试，再分别在 Linux 和 macOS 上构建。也可以手动运行。登录 GitHub 后，在成功的运行页下方找到 Artifacts。
+[GitHub Actions](../../actions/workflows/mobile.yml) 在推送版本标签（如 `v1.0.0`）时执行检查与测试，再分别在 Linux 和 macOS 上构建。两个平台均成功后发布到 [GitHub Releases](https://github.com/hpeng526/dishwasher-assistant/releases)。普通分支可手动运行，仅上传构建产物。登录 GitHub 后，在成功的运行页下方找到 Artifacts。
 
-- **dishwasher-android-test** 包含 APK，适用于 Android 8.1 以上。Release 模式使用临时调试签名，仅供测试。不同运行间签名可能变化，覆盖安装失败时需先卸载旧测试版。
+- **dishwasher-android-test** 包含 APK，适用于 ARM64 Android 8.1 以上。Release 模式使用临时调试签名，仅供测试。不同运行间签名可能变化，覆盖安装失败时需先卸载旧测试版。
 - **dishwasher-ios-unsigned-ipa** 包含未签名的 `dishwasher-unsigned.ipa`，内部为 `Payload/Runner.app`。先解压 Actions 下载的外层 ZIP，再根据设备和开发团队配置签名。不要直接安装未签名 IPA。
 - **dishwasher-ios-unsigned** 包含未签名的 Runner.app，面向 iOS 13 以上，不能直接安装到 iPhone。真机调试需要在 Mac 上打开 ios/Runner.xcworkspace，选择开发团队和可用的 Bundle ID，在 Xcode 中运行。商店或 TestFlight 发布需要相应的 Apple 开发者资质和签名配置。
 
@@ -33,3 +33,14 @@ flutter build ios --release --no-codesign
 ## 工作原理
 
 原生 MediaMetadataRetriever 和 AVAssetImageGenerator 按时间取样并处理旋转。Dart 用三个印刷按键的边缘分布估计灯位，再比较每个区域的相对亮度和饱和度，检查多帧变化与多灯同步性。界面和规则位于 lib，平台解码位于 MainActivity.kt 和 AppDelegate.swift。测试使用合成信号，仓库不含个人视频、原始说明书或签名私钥。
+
+
+## iOS 订阅
+
+稳定版发布后可在兼容的 AltStore / LiveContainer 客户端添加以下源。首次发布前此地址尚不可用。
+
+```text
+https://github.com/hpeng526/dishwasher-assistant/releases/latest/download/apps.json
+```
+
+源信息从实际 IPA 的 Info.plist 读取。客户端需满足对应的系统版本、签名和设备要求。

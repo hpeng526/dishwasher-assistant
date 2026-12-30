@@ -1,17 +1,19 @@
 name: Mobile
 on:
   push:
-    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: mobile-packages-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +23,18 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed lib test
+      - id: ver
+        name: Validate version
+        shell: bash
+        run: |
+          set -eu
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[.a-zA-Z0-9-]+)?$ ]] || exit 1
+            v="${GITHUB_REF_NAME#v}"
+            echo "version=${v%%-*}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$(awk '/^version:/{print $2}' pubspec.yaml | cut -d+ -f1)" >> "$GITHUB_OUTPUT"
+          fi
       - run: flutter analyze
       - run: flutter test
   android:
@@ -38,7 +52,7 @@ jobs:
           flutter-version: '3.29.3'
           cache: true
       - run: flutter pub get
-      - run: flutter build apk --release
+      - run: flutter build apk --release --target-platform android-arm64 --build-name=${{ needs.test.outputs.version }} --build-number=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: dishwasher-android-test
@@ -55,7 +69,7 @@ jobs:
           flutter-version: '3.29.3'
           cache: true
       - run: flutter pub get
-      - run: flutter build ios --release --no-codesign
+      - run: flutter build ios --release --no-codesign --build-name=${{ needs.test.outputs.version }} --build-number=${{ github.run_number }}
       - name: Package unsigned iOS app and IPA
         run: |
           set -euo pipefail
@@ -77,3 +91,43 @@ jobs:
           name: dishwasher-ios-unsigned
           path: Runner-unsigned.zip
           if-no-files-found: error
+
+      - name: Build source metadata
+        if: github.ref_type == 'tag'
+        run: |
+          python3 tool/ios_source.py
+          cp ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png icon.png
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: source-metadata
+          path: |
+            apps.json
+            icon.png
+          if-no-files-found: error
+  release:
+    if: github.ref_type == 'tag'
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Publish versioned downloads
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          tag="$GITHUB_REF_NAME"
+          mv app-release.apk "Dishwasher-$tag-android-arm64.apk"
+          mv dishwasher-unsigned.ipa "Dishwasher-$tag-ios-unsigned.ipa"
+          opts=()
+          if [[ "$tag" == *-* ]]; then opts+=(--prerelease); fi
+          gh release create "$tag" --verify-tag --title "洗碗机助手 $tag" "${opts[@]}" \
+            --notes 'Android 为 ARM64 测试包。iOS IPA 未签名，需自行签名或使用兼容的安装工具。支持通过 apps.json 订阅。' \
+            "Dishwasher-$tag-android-arm64.apk" "Dishwasher-$tag-ios-unsigned.ipa" apps.json icon.png
