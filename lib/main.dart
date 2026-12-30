@@ -118,11 +118,12 @@ class _ScannerState extends State<Scanner> {
       }
       await analyze(found);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           busy = null;
           error = '无法读取。请允许相机或照片访问，选择至少 1 秒的视频，或尝试 H.264 格式。';
         });
+      }
     }
   }
 
@@ -138,19 +139,21 @@ class _ScannerState extends State<Scanner> {
       final data = await clip!.analyze(p, (v) {
         if (mounted) setState(() => progress = v);
       });
-      if (mounted)
+      if (mounted) {
         setState(() {
           busy = null;
           readings = data;
           manual = false;
         });
+      }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           busy = null;
           panel = null;
           error = '请拍全专用盐灯到程序键，或重新定位。';
         });
+      }
     }
   }
 

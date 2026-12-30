@@ -85,8 +85,9 @@ class Pixels {
       if (x < d * .16 ||
           x + d + gap + r >= width - 1 ||
           min(y, y + t) < r + 2 ||
-          max(y, y + t) + dy + r >= height - 1)
+          max(y, y + t) + dy + r >= height - 1) {
         return;
+      }
       double value = 0;
       for (final f in const [0.0, .158, 1.0]) {
         final u = x + (f * d).round(), v = y + (f * t).round();
@@ -256,12 +257,14 @@ Verdict diagnose(List<Reading> readings, {bool manual = false}) {
   }
   if (!warning) {
     final extra = [7, 2, 3, 4, 5].where(lit).map((i) => lamps[i].$1);
-    if (extra.isNotEmpty)
+    if (extra.isNotEmpty) {
       notes.add(
         '附加设置 · ${extra.join('、')}。${lit(2) || lit(3) ? '烘干时长是设置值，无法据此确定剩余时间。' : ''}',
       );
-    if (lit(1) && lit(9))
+    }
+    if (lit(1) && lit(9)) {
       notes.add(blink(1) ? 'ECONAVI 正在判断节能条件。' : 'ECONAVI 已进入节能模式。');
+    }
     if (lit(0)) notes.add('专用盐灯亮，请及时补充洗碗机专用盐。');
   }
   return (title: title, notes: notes, warning: warning);
