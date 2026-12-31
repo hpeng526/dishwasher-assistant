@@ -31,29 +31,77 @@ class Clip {
     }
   }
 
-  Future<Panel?> find() async {
-    for (final index in [0, frames.length ~/ 2]) {
-      final pixels = await decode(index);
-      final panel = await compute(_locate, pixels);
-      if (panel != null) return panel;
+  Future<({Panel panel, int index})?> find() async {
+    for (final index in [0, frames.length ~/ 3, frames.length * 2 ~/ 3]) {
+      final guess = await compute(_locate, await decode(index));
+      if (guess != null && guess.score >= 145) {
+        return (panel: guess.panel, index: index);
+      }
     }
     return null;
   }
 
-  Future<List<Reading>> analyze(
+  // Follow the same physical controls in both directions from a good frame.
+  // Never splice two shots together into a single blinking signal.
+  Future<ScanResult> analyze(
     Panel panel,
-    void Function(double) progress,
-  ) async {
-    final signals = List.generate(lamps.length, (_) => <double>[]);
-    for (int i = 0; i < frames.length; i++) {
-      final sample = (await decode(i)).read(panel);
-      for (int j = 0; j < lamps.length; j++) {
-        signals[j].add(sample[j]);
+    int anchor,
+    void Function(double) progress, {
+    bool manual = false,
+  }) async {
+    final positions = List<Panel?>.filled(frames.length, null);
+    final samples = List<List<double>?>.filled(frames.length, null);
+    final reference = await decode(anchor);
+    final fixed = manual && (await compute(_track, (reference, panel))) == null;
+    positions[anchor] = panel;
+    samples[anchor] = reference.read(panel);
+    int processed = 1;
+    for (final direction in [1, -1]) {
+      var last = panel;
+      int missed = 0;
+      for (
+        int i = anchor + direction;
+        i >= 0 && i < frames.length;
+        i += direction
+      ) {
+        final pixels = await decode(i);
+        final next = fixed ? panel : await compute(_track, (pixels, last));
+        progress(++processed / frames.length);
+        if (next == null) {
+          if (++missed >= 2) break;
+          continue;
+        }
+        missed = 0;
+        last = next;
+        positions[i] = next;
+        samples[i] = pixels.read(next);
       }
-      progress((i + 1) / frames.length);
     }
-    return signals.map(classify).toList();
+    final usable = samples.nonNulls.toList();
+    if (usable.length < 10) {
+      throw const FormatException('连续可用画面不足，请换一帧重新定位，或稳定拍摄 5–10 秒。');
+    }
+    final lights = List.generate(
+      lamps.length,
+      (j) => classify(usable.map((s) => s[j]).toList()),
+    );
+    return ScanResult(lights, positions, fixed);
   }
 }
 
-Panel? _locate(Pixels p) => p.locate();
+class ScanResult {
+  final List<Reading> readings;
+  final List<Panel?> positions;
+  final bool fixed;
+  const ScanResult(this.readings, this.positions, this.fixed);
+  int get count => positions.nonNulls.length;
+}
+
+({Panel panel, double score})? _locate(Pixels p) => p.bestPanel();
+
+Panel? _track((Pixels, Panel) task) {
+  final (p, last) = task;
+  final candidate = p.locate(last.turns, near: last);
+  if (candidate == null || candidate.score < 60) return null;
+  return candidate.panel;
+}

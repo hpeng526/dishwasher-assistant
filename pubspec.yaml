@@ -1,7 +1,7 @@
 name: dishwasher_assistant
 description: 本机识别 NP-UW5BH6D 洗碗机的面板指示灯
 publish_to: none
-version: 1.0.0+1
+version: 1.0.1+5
 environment:
   sdk: '>=3.7.0 <4.0.0'
 dependencies:

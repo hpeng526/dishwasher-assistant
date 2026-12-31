@@ -24,12 +24,26 @@ const lamps = [
 class Panel {
   final double x, y, dx, dy;
   const Panel(this.x, this.y, this.dx, this.dy);
+  double get length => sqrt(dx * dx + dy * dy);
+  int get turns => (-atan2(dy, dx) / (pi / 2)).round() % 4;
+
+  // Clockwise quarter turns, transforming the origin and the key vector.
+  Panel rotated(int turns, int w, int h) => switch (turns % 4) {
+    1 => Panel(h - 1 - y, x, -dy, dx),
+    2 => Panel(w - 1 - x, h - 1 - y, -dx, -dy),
+    3 => Panel(y, w - 1 - x, dy, -dx),
+    _ => this,
+  };
   (double, double) at(num u, num v) => (
     x + (dx * u - dy * v) / 570,
     y + (dy * u + dx * v) / 570,
   );
   bool fits(int w, int h) {
-    if (dx < w * .23 || dy.abs() > dx * .22) return false;
+    if (length < 105 ||
+        length < (turns.isOdd ? h : w) * .14 ||
+        min(dx.abs(), dy.abs()) > length * .25) {
+      return false;
+    }
     for (final u in [-102, 520]) {
       for (final v in [-14, 38]) {
         final (a, b) = at(u, v);
@@ -47,87 +61,178 @@ class Pixels {
 
   // Integral image of local edges. Match the three printed keys with quiet
   // margins on both sides to suppress horizontal seams on the door.
-  Panel? locate() {
-    const width = 720;
-    final ratio = w / width, height = (h * width / w).round();
-    if (height < 55 || height > 1800) return null;
-    final green = Uint8List(width * height);
-    for (int j = 0; j < height; j++) {
-      final base = (j * ratio).floor() * w;
-      for (int i = 0; i < width; i++) {
-        green[j * width + i] = rgba[4 * (base + (i * ratio).floor()) + 1];
-      }
-    }
-    final sums = Int32List(green.length);
-    for (int j = 1; j < height - 1; j++) {
+  ({Panel panel, double score})? locate(int turns, {Panel? near}) {
+    final width = turns.isOdd ? h : w, height = turns.isOdd ? w : h;
+    if (width < 150 || height < 55) return null;
+    final prior = near?.rotated(turns, w, h);
+    final ref = prior?.dx ?? 0;
+    final left = prior == null ? 0 : max(0, (prior.x - ref * .32).floor());
+    final right =
+        prior == null ? width : min(width, (prior.x + ref * 1.6).ceil());
+    final top = prior == null ? 0 : max(0, (prior.y - ref * .36).floor());
+    final bottom =
+        prior == null ? height : min(height, (prior.y + ref * .36).ceil());
+    final start = switch (turns) {
+      1 => (h - 1) * w,
+      2 => w * h - 1,
+      3 => w - 1,
+      _ => 0,
+    };
+    final stepX = [1, -w, -1, w][turns], stepY = [w, 1, -w, -1][turns];
+    final stride = right - left + 1;
+    final sums = Int32List(stride * (bottom - top + 1));
+    for (int y = max(top, 1); y < min(height - 1, bottom); y++) {
       int row = 0;
-      for (int i = 1; i < width - 1; i++) {
-        final k = j * width + i;
-        row += ((green[k - 1] - green[k + 1]).abs() +
-                (green[k - width] - green[k + width]).abs() -
+      final base = start + y * stepY;
+      for (int x = max(1, left); x < min(width - 1, right); x++) {
+        final i = (base + x * stepX) * 4 + 1;
+        row += ((rgba[i - 4] - rgba[i + 4]).abs() +
+                (rgba[i - w * 4] - rgba[i + w * 4]).abs() -
                 8)
             .clamp(0, 85);
-        sums[k] = sums[k - width] + row;
+        final k = (y - top + 1) * stride + x - left + 1;
+        sums[k] = sums[k - stride] + row;
       }
     }
     double box(int x, int y, int r) {
-      final a = (y - r) * width + x, b = (y + r) * width + x;
+      final a = (y - top - r) * stride + x - left, b = a + 2 * r * stride;
       return (sums[b + r] - sums[b - r] - sums[a + r] + sums[a - r]) /
           (4 * r * r);
     }
 
-    double best = 42;
+    double best = 0;
     (int, int, int, int)? pick;
     void score(int x, int y, int d, int t) {
-      final r = (d / 42).round(),
-          gap = (d * .065).round(),
-          dy = (d * .044).round();
-      if (x < d * .16 ||
-          x + d + gap + r >= width - 1 ||
-          min(y, y + t) < r + 2 ||
-          max(y, y + t) + dy + r >= height - 1) {
+      final r = max(2, (d / 43).round()),
+          gap = (d * .064).round(),
+          dy = (d * .046).round();
+      if (x < d * .18 ||
+          x - gap - r < left ||
+          x + d + gap + r >= right - 1 ||
+          min(y, y + t) < top + r + 1 ||
+          max(y, y + t) + dy + r >= bottom - 1) {
         return;
       }
       double value = 0;
       for (final f in const [0.0, .158, 1.0]) {
-        final u = x + (f * d).round(), v = y + (f * t).round();
-        final icon = box(u, v, r),
-            label = box(u, v + dy, r),
-            sides = box(u - gap, v, r) + box(u + gap, v, r);
-        if (icon < 6 || label < 3 || sides > icon * 1.25) return;
-        value += min(icon, 42.0) + .43 * min(label, 30.0) - .7 * sides;
+        final u = x + (d * f).round(), v = y + (t * f).round();
+        final icon = box(u, v, r), label = box(u, v + dy, r);
+        final sides =
+            box(u - gap, v, r) +
+            box(u + gap, v, r) +
+            .5 * (box(u - gap, v + dy, r) + box(u + gap, v + dy, r));
+        if (icon < 6 || label < 4 || sides > icon * 1.6) return;
+        value += min(icon, 45.0) + .68 * min(label, 38.0) - .75 * sides;
       }
+      // A fourth button to the right and blank areas between keys help
+      // distinguish a control strip from captions on a screen recording.
+      final extra = x + (d * 1.16).round(), ey = y + (t * 1.16).round();
+      if (extra + r < right && ey - r >= top && ey + r < bottom) {
+        value += .55 * min(40.0, box(extra, ey, r));
+      }
+      // Text overlays contain strokes in the gaps between the two rows of LEDs.
+      for (final f in const [.225, .479, .615, .926]) {
+        final u = x + (d * f).round(), v = y + (t * f).round();
+        value -= .65 * min(40.0, box(u, v, max(2, r ~/ 2)));
+      }
+      // Screen chrome and subtitles often sit near an edge or across
+      // discontinuous backgrounds. Controls share a uniform printed strip.
+      if (value <= best) return;
+      final clearance = min(y + t ~/ 2, height - y - t ~/ 2) / height;
+      if (clearance < .10) value *= .65;
+      var low = 255, high = 0;
+      for (final f in const [.067, .225, .46, .62, .925]) {
+        final u = x + (d * f).round(), v = y + (t * f).round();
+        final sample = rgba[4 * (start + v * stepY + u * stepX) + 1];
+        low = min(low, sample);
+        high = max(high, sample);
+      }
+      value -= min(85, max(0, high - low - 20)) * .85;
       if (value > best) {
         best = value;
         pick = (x, y, d, t);
       }
     }
 
-    for (int d = 205; d <= 580; d += 6) {
-      final step = (d / 74).round(), r = (d / 42).round();
-      for (int x = (d * .16).ceil(); x + d + r < width; x += step) {
-        for (int y = r + 2; y < height - r - 2; y += step) {
-          if (box(x, y, r) < 6) continue;
-          for (int j = -4; j <= 4; j++) {
-            score(x, y, d, 2 * j * step);
+    final minD =
+        prior == null ? max(140, (width * .15).ceil()) : (ref * .91).round();
+    final maxD = prior == null ? (width * .8).round() : (ref * 1.09).round();
+    for (int d = minD; d <= maxD; d += max(6, d ~/ 43)) {
+      final step = max(3, d ~/ 60), r = max(2, (d / 43).round());
+      final x0 =
+          prior == null ? (d * .18).ceil() : (prior.x - ref * .14).round();
+      final x1 = prior == null ? width - d - r : (prior.x + ref * .14).round();
+      final y0 = prior == null ? r + 1 : (prior.y - ref * .16).round();
+      final y1 = prior == null ? height - r - 1 : (prior.y + ref * .16).round();
+      final tilt = prior?.dy.round() ?? 0;
+      final spread = prior == null ? 5 : 3;
+      for (
+        int y = max(top + r + 1, y0);
+        y < min(bottom - r - 1, y1);
+        y += step
+      ) {
+        for (int x = max(left + r, x0); x < min(x1, right - r); x += step) {
+          final icon = box(x, y, r);
+          if (icon < 6) continue;
+          final gap = (d * .064).round(), labelY = y + (d * .046).round();
+          if (x - gap - r < left ||
+              x + gap + r >= right ||
+              labelY + r >= bottom ||
+              box(x, labelY, r) < 4 ||
+              box(x - gap, y, r) + box(x + gap, y, r) > icon * 1.6) {
+            continue;
+          }
+          for (int j = -spread; j <= spread; j++) {
+            score(x, y, d, tilt + j * step * 2);
           }
         }
       }
     }
     if (pick == null) return null;
-    final (a, b, l, m) = pick!;
-    for (int x = a - 6; x <= a + 6; x++) {
-      for (int y = b - 6; y <= b + 6; y++) {
-        for (int d = l - 9; d <= l + 9; d++) {
-          for (int t = m - 9; t <= m + 9; t++) {
-            score(x, y, d, t);
+    final range = max(4, pick!.$3 ~/ 70);
+    for (final inc in [max(2, range ~/ 2), 1]) {
+      final (a, b, l, m) = pick!;
+      final span = inc == 1 ? max(2, range ~/ 2) : range;
+      for (int x = a - span; x <= a + span; x += inc) {
+        for (int y = b - span; y <= b + span; y += inc) {
+          for (int d = l - span - 2; d <= l + span + 2; d += inc) {
+            for (int t = m - span * 2; t <= m + span * 2; t += inc) {
+              score(x, y, d, t);
+            }
           }
         }
       }
     }
     final (x, y, d, t) = pick!;
-    final result = Panel(x * ratio, y * ratio, d * ratio, t * ratio);
-    return result.fits(w, h) ? result : null;
+    final p = Panel(
+      x.toDouble(),
+      y.toDouble(),
+      d.toDouble(),
+      t.toDouble(),
+    ).rotated(-turns, width, height);
+    return p.fits(w, h) ? (panel: p, score: best) : null;
+  }
+
+  /// Compare all quarter turns; a few bright colored LED strokes are stronger
+  /// evidence than the white text and controls around a screen recording.
+  ({Panel panel, double score})? bestPanel() {
+    ({Panel panel, double score})? best;
+    for (int turns = 0; turns < 4; turns++) {
+      final candidate = locate(turns);
+      if (candidate == null || candidate.score < 65) continue;
+      final p = candidate.panel;
+      final lit = read(p).where((s) => s > 55).length;
+      final span = p.length / (turns.isOdd ? h : w);
+      final cx = (p.x + .5 * p.dx) / w, cy = (p.y + .5 * p.dy) / h;
+      final edge = min(min(cx, 1 - cx), min(cy, 1 - cy));
+      final rank =
+          candidate.score +
+          85 * span +
+          (lit >= 1 && lit <= 6 ? 45 : 0) -
+          (edge < .15 ? 60 : 0);
+      if (best == null || rank > best.score) best = (panel: p, score: rank);
+    }
+    return best;
   }
 
   List<double> read(Panel panel) {
@@ -192,34 +297,61 @@ Verdict diagnose(List<Reading> readings, {bool manual = false}) {
   bool blink(int i) => readings[i].light == Light.blink;
   final flashing = ids.where(blink).toList(),
       modes = ids.where((i) => i >= 8 && lit(i)).toList();
-  bool exact(List<int> group) =>
-      group.length == flashing.length && group.every(blink);
+  bool synced(List<int> group) {
+    if (manual || group.length < 2) return false;
+    final ref = readings[group.first].trace;
+    if (ref.isEmpty) return false;
+    return group.every((i) {
+      final trace = readings[i].trace;
+      if (trace.length != ref.length) return false;
+      int mismatch = 0;
+      for (int j = 0; j < ref.length; j++) {
+        if (ref[j] != trace[j]) mismatch++;
+      }
+      return mismatch <= ref.length * .12;
+    });
+  }
+
+  String names(Iterable<int> ids) => ids.map((i) => lamps[i].$1).join('、');
+  const alarms = [
+    ([9, 10], '供水不良'),
+    ([8, 10, 12], '排水不良'),
+  ];
+  final matches = alarms.where((rule) => rule.$1.every(blink)).toList();
   final notes = <String>[];
   String title = '暂时无法判断';
   bool warning = false;
-  if (exact([9, 10]) || exact([8, 10, 12])) {
-    final water = flashing.length == 2;
-    final ref = readings[flashing.first].trace;
-    final sync =
-        !manual &&
-        ref.isNotEmpty &&
-        flashing.every((i) {
-          final trace = readings[i].trace;
-          int mismatch = 0;
-          for (int j = 0; j < ref.length; j++) {
-            if (ref[j] != trace[j]) mismatch++;
-          }
-          return mismatch <= ref.length * .12;
-        });
-    title = sync ? (water ? '疑似供水不良' : '疑似排水不良') : '需要核对闪烁节奏';
+  if (matches.isNotEmpty || modes.where(blink).length > 1) {
     warning = true;
-    notes.add(
-      '${flashing.map((i) => lamps[i].$1).join('、')} 同时闪烁并伴有报警声时，提示${water ? '供水' : '排水'}不良。请排除历史异常回显。',
-    );
-    notes.add(
-      water ? '确认报警后先断开电源，检查水阀、供水及进水接头。' : '确认报警后先断开电源，检查过滤网。按说明书第 18 页操作排水。',
-    );
-    notes.add('进水无法停止时请关闭进水总阀，不要拔电源插头，联系松下客服。');
+    final exact =
+        matches.length == 1 && flashing.length == matches.first.$1.length;
+    final together = synced(flashing);
+    notes.add('${names(flashing)}${together ? '同步闪烁' : '闪烁，尚未确认同步'}。');
+    if (exact) {
+      final (group, problem) = matches.single;
+      title = together ? '疑似$problem' : '需要核对闪烁节奏';
+      notes.add('说明书第 18 页中，${names(group)}同步闪烁并伴有报警声时提示$problem。请排除历史异常回显。');
+      notes.add(
+        group.length == 2
+            ? '确认报警后先断开电源，检查水阀、供水及进水接头。'
+            : '确认报警后先断开电源，检查过滤网。按说明书第 18 页操作排水。',
+      );
+      notes.add('进水无法停止时请关闭进水总阀，不要拔电源插头，联系松下客服。');
+    } else {
+      title = '未收录的灯光组合';
+      notes.add('说明书第 18 页没有列出这组完整灯光，无法确定故障。');
+      for (final (group, problem) in matches) {
+        final extra = flashing.where((i) => !group.contains(i));
+        if (synced(group)) {
+          notes.add(
+            '「${names(group)}」同步闪烁与说明书的「$problem」提示部分相符，但还有${names(extra)}闪烁，不能据此确诊。',
+          );
+        } else {
+          notes.add('未确认${names(group)}同步闪烁，不能据此判断$problem。');
+        }
+      }
+      notes.add('请核对灯框和报警声。若持续出现，请保留视频并联系松下客服。');
+    }
   } else if (ids.every((i) => readings[i].light == Light.steady)) {
     title = '疑似机门未关到位';
     warning = true;

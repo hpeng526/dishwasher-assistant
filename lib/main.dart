@@ -48,7 +48,8 @@ class _ScannerState extends State<Scanner> {
   final picker = ImagePicker();
   late Size dimensions;
   Clip? clip;
-  Panel? panel;
+  ScanResult? scan;
+  int turns = 0;
   List<Reading>? readings;
   Offset? first;
   String? busy, error;
@@ -78,10 +79,11 @@ class _ScannerState extends State<Scanner> {
   void reset() => setState(() {
     readings = null;
     clip = null;
-    panel = null;
+    scan = null;
     manual = false;
     first = null;
     frame = 0;
+    turns = 0;
     busy = null;
     progress = null;
     error = null;
@@ -116,7 +118,8 @@ class _ScannerState extends State<Scanner> {
         setState(() => busy = null);
         return;
       }
-      await analyze(found);
+      frame = found.index;
+      await analyze(found.panel);
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -127,31 +130,32 @@ class _ScannerState extends State<Scanner> {
     }
   }
 
-  Future<void> analyze(Panel p) async {
+  Future<void> analyze(Panel p, {bool byHand = false}) async {
     setState(() {
       busy = '正在比对指示灯';
       progress = 0;
-      panel = p;
+      turns = p.turns;
       first = null;
       error = null;
     });
     try {
-      final data = await clip!.analyze(p, (v) {
+      final data = await clip!.analyze(p, frame, (v) {
         if (mounted) setState(() => progress = v);
-      });
+      }, manual: byHand);
       if (mounted) {
         setState(() {
           busy = null;
-          readings = data;
+          scan = data;
+          readings = data.readings;
           manual = false;
         });
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
           busy = null;
-          panel = null;
-          error = '请拍全专用盐灯到程序键，或重新定位。';
+          scan = null;
+          error = e is FormatException ? e.message : '请拍全专用盐灯到程序键，或重新定位。';
         });
       }
     }
@@ -177,11 +181,11 @@ class _ScannerState extends State<Scanner> {
     if (!p.fits(pixels.w, pixels.h)) {
       setState(() {
         first = null;
-        error = '两点应从左到右，面板尽量水平，左侧需留出专用盐灯。';
+        error = '请按预约、程序的顺序选点，拍全面板并尽量正对。';
       });
       return;
     }
-    await analyze(p);
+    await analyze(p, byHand: true);
   }
 
   void guide() => showModalBottomSheet<void>(
@@ -390,6 +394,9 @@ class _ScannerState extends State<Scanner> {
     final data = readings;
     final result = data == null ? null : diagnose(data, manual: manual);
     final video = clip!;
+    final panel = scan?.positions[frame];
+    final aspect =
+        turns.isOdd ? 1 / dimensions.aspectRatio : dimensions.aspectRatio;
     return [
       if (result != null)
         box([
@@ -411,7 +418,9 @@ class _ScannerState extends State<Scanner> {
             ),
           gap,
           Text(
-            video.ms < 3000 ? '短片不足 3 秒，建议补拍 5–10 秒核对闪烁。' : '仅依据画面推测。请另行确认报警声。',
+            scan!.count * video.ms / video.frames.length < 3000
+                ? '短片不足 3 秒，建议补拍 5–10 秒核对闪烁。'
+                : '仅依据画面推测。请另行确认报警声。',
             style: caption,
           ),
         ])
@@ -420,7 +429,7 @@ class _ScannerState extends State<Scanner> {
           const Text('定位操作面板', style: heading),
           gap,
           Text(
-            first == null ? '点一下下图中「预约」时钟的中心。' : '再点右侧「程序」九点图标的中心。',
+            first == null ? '点一下下图中「预约」时钟的中心。' : '再点「程序」九点图标的中心。',
             style: label,
           ),
         ]),
@@ -439,60 +448,82 @@ class _ScannerState extends State<Scanner> {
                   () => setState(() {
                     first = null;
                     readings = null;
-                    panel = null;
+                    scan = null;
                     error = null;
                   }),
               child: Text(data == null ? '重选两点' : '重新定位'),
             ),
           ],
         ),
-        LayoutBuilder(
-          builder:
-              (_, bounds) => GestureDetector(
-                onTapUp:
-                    data != null
-                        ? null
-                        : (e) => point(
-                          Offset(
-                            e.localPosition.dx / bounds.maxWidth,
-                            e.localPosition.dy *
-                                dimensions.aspectRatio /
-                                bounds.maxWidth,
-                          ),
+        if (data == null)
+          TextButton.icon(
+            onPressed:
+                () => setState(() {
+                  turns = (turns + 1) % 4;
+                  first = null;
+                }),
+            icon: const Icon(Icons.rotate_right),
+            label: const Text('旋转画面'),
+          )
+        else
+          Text(
+            '${turns == 0 ? '' : '已校正方向 · '}${scan!.fixed ? '固定灯位' : '已跟踪 ${scan!.count} 帧'}${scan!.count == video.frames.length ? '' : ' · 跳过 ${video.frames.length - scan!.count} 帧'}',
+            style: caption,
+          ),
+        const SizedBox(height: 8),
+        AspectRatio(
+          aspectRatio: aspect,
+          child: RotatedBox(
+            quarterTurns: turns,
+            child: LayoutBuilder(
+              builder:
+                  (_, bounds) => GestureDetector(
+                    onTapUp:
+                        data != null
+                            ? null
+                            : (e) => point(
+                              Offset(
+                                e.localPosition.dx / bounds.maxWidth,
+                                e.localPosition.dy / bounds.maxHeight,
+                              ),
+                            ),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Image.memory(
+                          video.frames[frame],
+                          gaplessPlayback: true,
                         ),
-                child: AspectRatio(
-                  aspectRatio: dimensions.aspectRatio,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Image.memory(video.frames[frame], gaplessPlayback: true),
-                      if (first != null)
-                        Positioned(
-                          left: first!.dx * bounds.maxWidth - 9,
-                          top:
-                              first!.dy *
-                                  bounds.maxWidth /
-                                  dimensions.aspectRatio -
-                              9,
-                          child: const Icon(
-                            Icons.add_circle,
-                            color: Colors.cyanAccent,
-                            size: 18,
+                        if (first != null)
+                          Positioned(
+                            left: first!.dx * bounds.maxWidth - 9,
+                            top: first!.dy * bounds.maxHeight - 9,
+                            child: const Icon(
+                              Icons.add_circle,
+                              color: Colors.cyanAccent,
+                              size: 18,
+                            ),
                           ),
-                        ),
-                      if (panel != null && data != null)
-                        CustomPaint(painter: Boxes(panel!, dimensions, data)),
-                    ],
+                        if (panel != null && data != null)
+                          CustomPaint(painter: Boxes(panel, dimensions, data)),
+                      ],
+                    ),
                   ),
-                ),
-              ),
+            ),
+          ),
         ),
+        if (data != null && panel == null)
+          const Text('此帧未跟踪到原面板，已跳过。', style: caption),
         Slider(
           value: frame.toDouble(),
           min: 0,
           max: (video.frames.length - 1).toDouble(),
           divisions: video.frames.length - 1,
-          onChanged: (v) => setState(() => frame = v.round()),
+          onChanged:
+              (v) => setState(() {
+                frame = v.round();
+                first = null;
+              }),
         ),
         const Text(
           '拖动查看不同画面，核对指示灯。',
@@ -588,19 +619,25 @@ class Boxes extends CustomPainter {
           ..strokeWidth = 1;
     for (int i = 0; i < lamps.length; i++) {
       final (_, x, y, w) = lamps[i];
-      final (cx, cy) = panel.at(x, y);
       pen.color =
           readings[i].light == Light.off
               ? const Color(0x998aaaff)
               : const Color(0xff52ffcc);
-      canvas.drawRect(
-        Rect.fromCenter(
-          center: Offset(cx * scale, cy * scale),
-          width: w * panel.dx * scale / 570,
-          height: 22 * panel.dx * scale / 570,
-        ),
-        pen,
-      );
+      final path = Path();
+      for (final (u, v) in [
+        (x - w / 2, y - 11),
+        (x + w / 2, y - 11),
+        (x + w / 2, y + 11),
+        (x - w / 2, y + 11),
+      ]) {
+        final (a, b) = panel.at(u, v);
+        if (u < x && v < y) {
+          path.moveTo(a * scale, b * scale);
+        } else {
+          path.lineTo(a * scale, b * scale);
+        }
+      }
+      canvas.drawPath(path..close(), pen);
     }
   }
 
