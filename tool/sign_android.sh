@@ -23,9 +23,6 @@ unset ANDROID_KEYSTORE_BASE64
   --out "$work/app-release.apk" "$work/aligned.apk"
 unset ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_ALIAS
 "$tools/zipalign" -c -P 16 4 "$work/app-release.apk"
-certs=$("$tools/apksigner" verify --print-certs "$work/app-release.apk")
-digest=$(printf '%s\n' "$certs" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}')
-[[ "$digest" =~ ^[a-f0-9]{64}$ ]] || { echo 'Expected one verified Android signer.' >&2; exit 1; }
-echo "Android signing certificate SHA-256: $digest"
+"$tools/apksigner" verify --verbose --print-certs "$work/app-release.apk"
 mkdir -p build/signed
 mv "$work/app-release.apk" build/signed/app-release.apk

@@ -4,7 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'panel.dart';
 import 'scan.dart';
 
-const appVersion = '1.0.2';
+const appVersion = '1.0.3';
 const ink = Color(0xff192342),
     blue = Color(0xff5349de),
     muted = Color(0xff586580);

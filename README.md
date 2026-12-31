@@ -16,7 +16,7 @@
 
 ## 构建与下载
 
-[GitHub Actions](../../actions/workflows/mobile.yml) 在推送版本标签（如 `v1.0.0`）时执行检查与测试，再分别在 Linux 和 macOS 上构建。两个平台均成功后发布到 [GitHub Releases](https://github.com/hpeng526/dishwasher-assistant/releases)。普通分支可手动运行，仅上传构建产物。修改 main 上的 Android 应用构建配置或签名脚本会自动测试并构建 Android 包，不发布。登录 GitHub 后，在成功的运行页下方找到 Artifacts。
+[GitHub Actions](../../actions/workflows/mobile.yml) 在推送版本标签（如 `v1.0.0`）时执行检查与测试，再分别在 Linux 和 macOS 上构建。两个平台均成功后发布到 [GitHub Releases](https://github.com/hpeng526/dishwasher-assistant/releases)。普通分支可手动运行，仅上传构建产物。登录 GitHub 后，在成功的运行页下方找到 Artifacts。
 
 - **dishwasher-android-release** 包含正式签名的 APK，适用于 ARM64 Android 8.1 以上。从 v1.0.2 或更早的临时签名测试版迁移，请先备份必要数据并卸载旧版。卸载会清除应用本地数据。此后同签名的新版本可直接覆盖安装。
 - **dishwasher-ios-unsigned-ipa** 包含未签名的 `dishwasher-unsigned.ipa`，内部为 `Payload/Runner.app`。先解压 Actions 下载的外层 ZIP，再根据设备和开发团队配置签名。不要直接安装未签名 IPA。
