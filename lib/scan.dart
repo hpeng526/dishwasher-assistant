@@ -32,13 +32,17 @@ class Clip {
   }
 
   Future<({Panel panel, int index})?> find() async {
-    for (final index in [0, frames.length ~/ 3, frames.length * 2 ~/ 3]) {
-      final guess = await compute(_locate, await decode(index));
-      if (guess != null && guess.score >= 145) {
-        return (panel: guess.panel, index: index);
+    final options = <Candidate>[];
+    // Use uneven intervals so periodic blinking is less likely to put all
+    // sampled frames in the dark part of the cycle.
+    for (final fraction in [0.0, .26, .63]) {
+      final index = (frames.length * fraction).floor();
+      final choices = await compute(_locate, await decode(index));
+      for (final choice in choices) {
+        options.add((panel: choice.panel, score: choice.score, index: index));
       }
     }
-    return null;
+    return chooseAnchor(options);
   }
 
   // Follow the same physical controls in both directions from a good frame.
@@ -97,7 +101,35 @@ class ScanResult {
   int get count => positions.nonNulls.length;
 }
 
-({Panel panel, double score})? _locate(Pixels p) => p.bestPanel();
+List<({Panel panel, double score})> _locate(Pixels p) => p.candidates();
+
+typedef Candidate = ({Panel panel, double score, int index});
+
+({Panel panel, int index})? chooseAnchor(List<Candidate> options) {
+  Candidate? best;
+  double bestScore = 0;
+  for (final option in options) {
+    if (option.score < 145) continue;
+    final p = option.panel;
+    double score = option.score;
+    // Support must come from other frames with a similar location, scale
+    // and orientation. Never average coordinates across a moving shot.
+    for (final other in options) {
+      final q = other.panel;
+      if (option.index == other.index || p.turns != q.turns) continue;
+      if ((p.length - q.length).abs() < p.length * .2 &&
+          (p.x - q.x).abs() < p.length * .35 &&
+          (p.y - q.y).abs() < p.length * .35) {
+        score += other.score * .25;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = option;
+    }
+  }
+  return best == null ? null : (panel: best.panel, index: best.index);
+}
 
 Panel? _track((Pixels, Panel) task) {
   final (p, last) = task;

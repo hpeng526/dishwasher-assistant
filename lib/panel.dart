@@ -137,7 +137,12 @@ class Pixels {
       }
       // Screen chrome and subtitles often sit near an edge or across
       // discontinuous backgrounds. Controls share a uniform printed strip.
-      if (value <= best) return;
+      // On downscaled videos a caption may have sharper edges than the
+      // printed keys. Score LED color before discarding weaker candidates
+      // in the same orientation. Tracking still relies on key edges alone,
+      // so the position does not jump when the lights go out.
+      const maxBonus = 90;
+      if (value + (prior == null ? maxBonus : 0) <= best) return;
       final clearance = min(y + t ~/ 2, height - y - t ~/ 2) / height;
       if (clearance < .10) value *= .65;
       var low = 255, high = 0;
@@ -148,6 +153,30 @@ class Pixels {
         high = max(high, sample);
       }
       value -= min(85, max(0, high - low - 20)) * .85;
+      if (prior == null && value + maxBonus > best) {
+        // The gap between drying and program lamps provides a reference
+        // for both rows. Only sample inside the span of the three keys.
+        final bg =
+            4 *
+            (start +
+                (x + (d * .48).round()) * stepX +
+                (y + (t * .48).round()) * stepY);
+        final baseRed = rgba[bg], baseTint = baseRed - rgba[bg + 1];
+        int hits = 0;
+        for (int i = 2; i < lamps.length; i++) {
+          final (_, cx, cy, _) = lamps[i];
+          final u = x + (d * cx / 570).round();
+          final v = y + (t * cx / 570).round() + (cy > 0 ? dy : 0);
+          final k = 4 * (start + u * stepX + v * stepY);
+          final red = rgba[k];
+          if (red > baseRed + 22 &&
+              red + rgba[k + 1] > baseRed + rgba[bg + 1] + 12 &&
+              red - rgba[k + 1] > max(14, baseTint + 12)) {
+            if (++hits == 3) break;
+          }
+        }
+        value += hits * (maxBonus / 3);
+      }
       if (value > best) {
         best = value;
         pick = (x, y, d, t);
@@ -213,33 +242,40 @@ class Pixels {
     return p.fits(w, h) ? (panel: p, score: best) : null;
   }
 
-  /// Compare all quarter turns; a few bright colored LED strokes are stronger
-  /// evidence than the white text and controls around a screen recording.
-  ({Panel panel, double score})? bestPanel() {
-    ({Panel panel, double score})? best;
+  // Keep competing orientations until we can compare them across frames.
+  List<({Panel panel, double score})> candidates() {
+    final choices = <({Panel panel, double score})>[];
     for (int turns = 0; turns < 4; turns++) {
       final candidate = locate(turns);
       if (candidate == null || candidate.score < 65) continue;
       final p = candidate.panel;
-      final lit = read(p).where((s) => s > 55).length;
+      final signals = _measure(p);
+      final colored = signals.where((s) => s.colored).length;
       final span = p.length / (turns.isOdd ? h : w);
       final cx = (p.x + .5 * p.dx) / w, cy = (p.y + .5 * p.dy) / h;
       final edge = min(min(cx, 1 - cx), min(cy, 1 - cy));
+      // White captions can be much brighter than the LEDs. Reward localized
+      // color contrast instead of counting every bright patch as evidence.
       final rank =
           candidate.score +
           85 * span +
-          (lit >= 1 && lit <= 6 ? 45 : 0) -
+          22 * min(3, colored) -
           (edge < .15 ? 60 : 0);
-      if (best == null || rank > best.score) best = (panel: p, score: rank);
+      choices.add((panel: p, score: rank));
     }
-    return best;
+    return choices;
   }
 
-  List<double> read(Panel panel) {
+  List<double> read(Panel panel) =>
+      _measure(panel).map((s) => s.value).toList();
+
+  List<({double value, bool colored})> _measure(Panel panel) {
     if (!panel.fits(w, h)) throw const FormatException('灯位超出画面，请重新定位');
     return lamps.map((lamp) {
       final (_, x, y, width) = lamp;
       final bg = <double>[], ink = <double>[];
+      final rimColor = <int>[], coreColor = <int>[];
+      final green = lamp.$1 == 'ECONAVI';
       for (int j = -11; j <= 11; j++) {
         for (int i = -(width ~/ 2); i <= width ~/ 2; i++) {
           final (u, v) = panel.at(x + i, y + j);
@@ -249,12 +285,30 @@ class Pixels {
               b = rgba[k + 2],
               peak = max(r, max(g, b));
           final signal = peak + .65 * (peak - min(r, min(g, b)));
-          (j.abs() > 9 || i.abs() > width * .46 ? bg : ink).add(signal);
+          final rim = j.abs() > 9 || i.abs() > width * .46;
+          (rim ? bg : ink).add(signal);
+          (rim ? rimColor : coreColor).add(green ? g - r : r - g);
         }
       }
       ink.sort();
       bg.sort();
-      return max(0.0, ink[(ink.length * .91).floor()] - bg[bg.length ~/ 2]);
+      coreColor.sort();
+      rimColor.sort();
+      final stroke = (ink.length * .91).floor(), border = bg.length ~/ 2;
+      final brightness = max(0.0, ink[stroke] - bg[border]);
+      final color = coreColor[stroke] - rimColor[border];
+      // Recover faint red/orange lettering and the green ECONAVI symbol after
+      // chroma subsampling. Require both brightness and local color evidence.
+      final colored =
+          brightness >= 32 && color >= 14 && coreColor[stroke] >= 16;
+      return (
+        // Avoid a discontinuity in the trace near an on/off transition.
+        value:
+            brightness +
+            min(25, max(0, min(color, coreColor[stroke]))) *
+                (brightness / 32).clamp(0, 1),
+        colored: colored,
+      );
     }).toList();
   }
 }
@@ -268,7 +322,9 @@ Reading classify(List<double> values) {
   final n = sorted.length,
       lo = sorted[(n * .14).floor()],
       hi = sorted[(n * .86).floor()];
-  final trace = values.map((v) => v >= (lo + hi) / 2).toList();
+  // Lettering can be dim on transition frames after video compression.
+  // Keep the peak and range checks below independent of this duty threshold.
+  final trace = values.map((v) => v >= lo + (hi - lo) * .4).toList();
   int changes = 0;
   for (int i = 1; i < n; i++) {
     if (trace[i] != trace[i - 1]) changes++;
@@ -299,17 +355,22 @@ Verdict diagnose(List<Reading> readings, {bool manual = false}) {
       modes = ids.where((i) => i >= 8 && lit(i)).toList();
   bool synced(List<int> group) {
     if (manual || group.length < 2) return false;
-    final ref = readings[group.first].trace;
-    if (ref.isEmpty) return false;
-    return group.every((i) {
-      final trace = readings[i].trace;
-      if (trace.length != ref.length) return false;
-      int mismatch = 0;
-      for (int j = 0; j < ref.length; j++) {
-        if (ref[j] != trace[j]) mismatch++;
+    // Comparing only to the first lamp can mark the group as synchronous
+    // while rejecting a pair in the same group. Check all pairs instead.
+    for (int i = 0; i < group.length; i++) {
+      final ref = readings[group[i]].trace;
+      if (ref.isEmpty) return false;
+      for (int k = i + 1; k < group.length; k++) {
+        final trace = readings[group[k]].trace;
+        if (trace.length != ref.length) return false;
+        int mismatch = 0;
+        for (int j = 0; j < ref.length; j++) {
+          if (trace[j] != ref[j]) mismatch++;
+        }
+        if (mismatch > ref.length * .12) return false;
       }
-      return mismatch <= ref.length * .12;
-    });
+    }
+    return true;
   }
 
   String names(Iterable<int> ids) => ids.map((i) => lamps[i].$1).join('、');
@@ -357,9 +418,13 @@ Verdict diagnose(List<Reading> readings, {bool manual = false}) {
     warning = true;
     notes.add('请排除开机短暂全亮。持续全亮并报警时，请确认左右门锁均已锁好。');
   } else if (modes.length > 1 || [2, 3, 4].where(lit).length > 1) {
-    title = '请核对灯位';
+    title = modes.length > 1 ? '无法确认当前程序' : '无法确认烘干设置';
     warning = true;
-    notes.add('检测到互斥选项，请避开反光或重新定位。');
+    final conflict = modes.length > 1 ? modes : [2, 3, 4].where(lit);
+    notes.add(
+      '同时检测到${conflict.map((i) => '${lamps[i].$1}${descriptions[readings[i].light.index]}').join('、')}，无法确定所选设置。',
+    );
+    notes.add('拖动下方进度条检查灯框。若框住字幕或按键，请点「重新定位」。若灯框准确，请拍摄 5–10 秒，记录完整亮灭过程。');
   } else if (lit(6)) {
     title = '已选择 4 小时预约';
     notes.add('请确认是否按下开始键。无法从画面判断剩余等待时间。');

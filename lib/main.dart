@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'panel.dart';
 import 'scan.dart';
 
+const appVersion = '1.0.2';
 const ink = Color(0xff192342),
     blue = Color(0xff5349de),
     muted = Color(0xff586580);
@@ -226,6 +227,8 @@ class _ScannerState extends State<Scanner> {
             Icon(Icons.document_scanner_outlined, color: blue),
             SizedBox(width: 9),
             Text('洗碗机助手', style: label),
+            SizedBox(width: 7),
+            Text('v$appVersion', style: caption),
           ],
         ),
         actions: [

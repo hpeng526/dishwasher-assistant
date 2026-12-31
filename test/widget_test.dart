@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dishwasher_assistant/main.dart';
@@ -6,6 +7,11 @@ import 'package:dishwasher_assistant/panel.dart';
 void main() {
   testWidgets('首页与说明书速查', (tester) async {
     await tester.pumpWidget(const Assistant());
+    expect(find.text('v$appVersion'), findsOneWidget);
+    expect(
+      File('pubspec.yaml').readAsStringSync(),
+      contains('version: $appVersion+'),
+    );
     expect(find.text('拍摄面板视频'), findsOneWidget);
     expect(find.text('从相册选择'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.menu_book_outlined));
