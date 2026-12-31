@@ -441,8 +441,8 @@ Verdict diagnose(List<Reading> readings, {bool manual = false}) {
               : '烘干'}';
       notes.add('「$name」常亮，「${lamps[d].$1}」反复亮灭。根据说明书第 11 页推测当前阶段。');
     } else if (blink(mode)) {
-      title = '$name · 可能正在运行';
-      notes.add('程序灯反复亮灭，无法确定具体工序。');
+      title = '$name · 运行中';
+      notes.add('「$name」程序灯闪烁。根据说明书第 11 页，模式灯反复亮灭表示正在运转。');
     } else {
       title = '已选择「$name」';
       notes.add('程序灯常亮，无法仅凭此确认是否已启动或暂停。');

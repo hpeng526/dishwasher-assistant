@@ -4,7 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'panel.dart';
 import 'scan.dart';
 
-const appVersion = '1.0.3';
+const appVersion = '1.0.4';
 const ink = Color(0xff192342),
     blue = Color(0xff5349de),
     muted = Color(0xff586580);
@@ -398,6 +398,8 @@ class _ScannerState extends State<Scanner> {
     final result = data == null ? null : diagnose(data, manual: manual);
     final video = clip!;
     final panel = scan?.positions[frame];
+    final shortSample =
+        scan != null && scan!.count * video.ms < 3000 * video.frames.length;
     final aspect =
         turns.isOdd ? 1 / dimensions.aspectRatio : dimensions.aspectRatio;
     return [
@@ -419,13 +421,13 @@ class _ScannerState extends State<Scanner> {
                 style: const TextStyle(fontSize: 15, height: 1.6, color: ink),
               ),
             ),
-          gap,
-          Text(
-            scan!.count * video.ms / video.frames.length < 3000
-                ? '短片不足 3 秒，建议补拍 5–10 秒核对闪烁。'
-                : '仅依据画面推测。请另行确认报警声。',
-            style: caption,
-          ),
+          if (shortSample || result.warning) ...[
+            gap,
+            Text(
+              shortSample ? '短片不足 3 秒，建议补拍 5–10 秒核对闪烁。' : '如有异常，请同时核对机器的报警声。',
+              style: caption,
+            ),
+          ],
         ])
       else
         box([

@@ -34,6 +34,13 @@ void main() {
     expect(v.notes.join(), contains('补充'));
     expect(diagnose(sample({9, 3}, {})).title, contains('已选择'));
   });
+  test('智洗程序灯闪烁时显示运行中', () {
+    final result = diagnose(sample({0, 3, 5}, {1, 9}));
+    expect(result.title, '智洗 · 运行中');
+    expect(result.warning, isFalse);
+    expect(result.notes.join(), contains('说明书第 11 页'));
+    expect(result.notes.join(), contains('ECONAVI 正在判断节能条件'));
+  });
   test('报警组合必须同步', () {
     final s = sample({}, {9, 10});
     expect(diagnose(s).title, '疑似供水不良');
