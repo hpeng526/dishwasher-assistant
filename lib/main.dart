@@ -4,7 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'panel.dart';
 import 'scan.dart';
 
-const appVersion = '1.0.4';
+const appVersion = '1.0.5';
 const ink = Color(0xff192342),
     blue = Color(0xff5349de),
     muted = Color(0xff586580);
@@ -209,7 +209,7 @@ class _ScannerState extends State<Scanner> {
               gap,
               Text('异常提示  ·  第 18–19 页', style: label),
               Text(
-                '智洗、强洗同步闪烁提示供水不良。强洗、超快速、自洁同步闪烁提示排水不良。持续全亮请检查机门，排除开机自检。请核对报警声和说明书。进水无法停止时关闭进水总阀，不要拔电源插头，联系松下客服。',
+                '智洗、强洗同步闪烁提示供水不良。强洗、超快速、自洁同步闪烁提示排水不良。全亮并持续报警时请检查机门。开机时灯会短暂亮起。进水无法停止时关闭进水总阀，不要拔电源插头，联系松下客服。',
               ),
               gap,
               Text('仅适用于 NP-UW5BH6D。本工具依据画面推测状态，不分析报警声。', style: caption),

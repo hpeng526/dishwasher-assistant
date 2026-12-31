@@ -353,6 +353,26 @@ Verdict diagnose(List<Reading> readings, {bool manual = false}) {
   bool blink(int i) => readings[i].light == Light.blink;
   final flashing = ids.where(blink).toList(),
       modes = ids.where((i) => i >= 8 && lit(i)).toList();
+  final active = ids.where((i) => i != 0 && lit(i)).toSet();
+  const dryingStages = {2: '烘干', 3: '烘干', 4: '送风', 5: '保持干燥'};
+  final drying = dryingStages.keys.where(blink).toList();
+  bool steadyPattern(Set<int> group) =>
+      active.length == group.length &&
+      group.every((i) => readings[i].light == Light.steady);
+
+  // These steady combinations are distinct from ordinary program selections.
+  const settingPatterns = [
+    ({4, 9, 10}, '地域设置', 10),
+    ({3, 4}, '烘干加强设置', 13),
+    ({3, 4, 10}, '烘干加强设置', 13),
+    ({2, 3}, 'ECONAVI 运转设置', 13),
+    ({2, 3, 10}, 'ECONAVI 运转设置', 13),
+    ({2, 4}, '洗剂投放提示音设置', 14),
+    ({2, 4, 10}, '洗剂投放提示音设置', 14),
+  ];
+  final setting =
+      settingPatterns.where((pattern) => steadyPattern(pattern.$1)).firstOrNull;
+
   bool synced(List<int> group) {
     if (manual || group.length < 2) return false;
     // Comparing only to the first lamp can mark the group as synchronous
@@ -385,27 +405,34 @@ Verdict diagnose(List<Reading> readings, {bool manual = false}) {
   if (matches.isNotEmpty || modes.where(blink).length > 1) {
     warning = true;
     final exact =
-        matches.length == 1 && flashing.length == matches.first.$1.length;
+        matches.length == 1 &&
+        flashing.length == matches.first.$1.length &&
+        modes.length == matches.first.$1.length;
     final together = synced(flashing);
     notes.add('${names(flashing)}${together ? '同步闪烁' : '闪烁，尚未确认同步'}。');
     if (exact) {
       final (group, problem) = matches.single;
       title = together ? '疑似$problem' : '需要核对闪烁节奏';
       notes.add('说明书第 18 页中，${names(group)}同步闪烁并伴有报警声时提示$problem。请排除历史异常回显。');
+      notes.add('如果进水无法停止，请关闭进水总阀，保持电源插头连接，并联系松下客服（第 19 页）。');
       notes.add(
         group.length == 2
-            ? '确认报警后先断开电源，检查水阀、供水及进水接头。'
-            : '确认报警后先断开电源，检查过滤网。按说明书第 18 页操作排水。',
+            ? '进水可以停止时，确认报警后先断开电源，再检查水阀、供水及进水接头。'
+            : '进水可以停止时，确认报警后先断开电源，再检查过滤网。按说明书第 18 页操作排水。',
       );
-      notes.add('进水无法停止时请关闭进水总阀，不要拔电源插头，联系松下客服。');
     } else {
       title = '未收录的灯光组合';
       notes.add('说明书第 18 页没有列出这组完整灯光，无法确定故障。');
       for (final (group, problem) in matches) {
-        final extra = flashing.where((i) => !group.contains(i));
+        final extra = ids
+            .where((i) => !group.contains(i) && (blink(i) || modes.contains(i)))
+            .map(
+              (i) => '${lamps[i].$1}${descriptions[readings[i].light.index]}',
+            )
+            .join('、');
         if (synced(group)) {
           notes.add(
-            '「${names(group)}」同步闪烁与说明书的「$problem」提示部分相符，但还有${names(extra)}闪烁，不能据此确诊。',
+            '「${names(group)}」同步闪烁与说明书的「$problem」提示部分相符，另有$extra，无法据此确诊。',
           );
         } else {
           notes.add('未确认${names(group)}同步闪烁，不能据此判断$problem。');
@@ -414,9 +441,16 @@ Verdict diagnose(List<Reading> readings, {bool manual = false}) {
       notes.add('请核对灯框和报警声。若持续出现，请保留视频并联系松下客服。');
     }
   } else if (ids.every((i) => readings[i].light == Light.steady)) {
-    title = '疑似机门未关到位';
+    title = '显示区全亮';
     warning = true;
-    notes.add('请排除开机短暂全亮。持续全亮并报警时，请确认左右门锁均已锁好。');
+    notes.add('说明书第 18 页指出，显示区全亮并伴随报警声时，应检查机门是否关到位。开机瞬间也会有灯短暂亮起。');
+  } else if (steadyPattern({8, 12})) {
+    title = '安装试运行模式';
+    notes.add('「超快速」和「自洁」同时常亮，符合说明书第 22 页的试运行准备状态。请核对是否已按下开始键。');
+  } else if (setting != null) {
+    final (group, name, page) = setting;
+    title = '检测到设置灯光';
+    notes.add('「${names(group)}」常亮，与说明书第 $page 页的「$name」显示相符。若没有进入设置，请核对灯位。');
   } else if (modes.length > 1 || [2, 3, 4].where(lit).length > 1) {
     title = modes.length > 1 ? '无法确认当前程序' : '无法确认烘干设置';
     warning = true;
@@ -426,43 +460,57 @@ Verdict diagnose(List<Reading> readings, {bool manual = false}) {
     );
     notes.add('拖动下方进度条检查灯框。若框住字幕或按键，请点「重新定位」。若灯框准确，请拍摄 5–10 秒，记录完整亮灭过程。');
   } else if (lit(6)) {
-    title = '已选择 4 小时预约';
-    notes.add('请确认是否按下开始键。无法从画面判断剩余等待时间。');
+    if (modes.any((i) => i == 8 || i == 13 || i == 14)) {
+      title = '请核对预约灯';
+      warning = true;
+      notes.add('说明书第 12 页中，「${names(modes)}」不支持 4 小时预约。请核对「4h 后」和程序灯的位置。');
+    } else {
+      title = '已选择 4 小时预约';
+      notes.add('请确认是否按下开始键。无法从画面判断剩余等待时间。');
+    }
   } else if (modes.isNotEmpty) {
     final mode = modes.first, name = lamps[mode].$1;
-    final drying = [2, 3, 4, 5].where(blink).toList();
-    if (!blink(mode) && mode != 13 && drying.length == 1) {
-      final d = drying.first;
-      title =
-          '$name · 可能正在${d == 4
-              ? '送风'
-              : d == 5
-              ? '保持干燥'
-              : '烘干'}';
-      notes.add('「$name」常亮，「${lamps[d].$1}」反复亮灭。根据说明书第 11 页推测当前阶段。');
+    if (mode != 13 && drying.length == 1 && !blink(mode)) {
+      final d = drying.single;
+      title = '$name · ${dryingStages[d]}中';
+      notes.add('「${lamps[d].$1}」反复亮灭。根据说明书第 11 页，对应功能正在运转。');
     } else if (blink(mode)) {
       title = '$name · 运行中';
       notes.add('「$name」程序灯闪烁。根据说明书第 11 页，模式灯反复亮灭表示正在运转。');
+    } else if (mode == 9 && blink(1)) {
+      title = '$name · 运行中';
+    } else if (mode != 13 && drying.isNotEmpty) {
+      title = '$name · 运行中';
+      notes.add('「${names(drying)}」闪烁，说明相关功能在运转，暂时无法区分具体阶段。');
     } else {
       title = '已选择「$name」';
       notes.add('程序灯常亮，无法仅凭此确认是否已启动或暂停。');
     }
+  } else if (active.length == 1 && drying.length == 1) {
+    final d = drying.single;
+    title = '${dryingStages[d]}中';
+    notes.add('「${lamps[d].$1}」闪烁，说明对应功能正在运转。未检测到当前程序灯。');
   } else if (lit(0)) {
     title = '专用盐不足提示';
+  } else if (active.isEmpty) {
+    title = '未检测到亮灯';
+    notes.add('面板可能处于自动熄屏或关闭状态。仅凭灯全灭无法判断程序是否已结束。');
   } else {
-    notes.add('没有读到明确的程序灯。请检查面板位置，灯全灭也可能是自动熄屏。');
+    notes.add('没有读到明确的程序灯。请核对灯框位置。');
   }
-  if (!warning) {
-    final extra = [7, 2, 3, 4, 5].where(lit).map((i) => lamps[i].$1);
+  if (!warning && setting == null) {
+    final extra = [7, 2, 3, 4, 5].where((i) => lit(i) && !blink(i)).toList();
     if (extra.isNotEmpty) {
       notes.add(
-        '附加设置 · ${extra.join('、')}。${lit(2) || lit(3) ? '烘干时长是设置值，无法据此确定剩余时间。' : ''}',
+        '附加设置 · ${names(extra)}。${extra.contains(2) || extra.contains(3) ? '烘干时长是设置值，无法据此确定剩余时间。' : ''}',
       );
     }
     if (lit(1) && lit(9)) {
-      notes.add(blink(1) ? 'ECONAVI 正在判断节能条件。' : 'ECONAVI 已进入节能模式。');
+      notes.add(blink(1) ? 'ECONAVI 正在判断节能条件（说明书第 14 页）。' : 'ECONAVI 已进入节能模式。');
     }
-    if (lit(0)) notes.add('专用盐灯亮，请及时补充洗碗机专用盐。');
+    if (lit(0)) {
+      notes.add('专用盐灯亮，请及时补充洗碗机专用盐。刚补盐时，指示灯可能需要一段时间才熄灭。');
+    }
   }
   return (title: title, notes: notes, warning: warning);
 }
