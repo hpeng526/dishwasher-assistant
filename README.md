@@ -16,9 +16,9 @@
 
 ## 构建与下载
 
-[GitHub Actions](../../actions/workflows/mobile.yml) 在推送版本标签（如 `v1.0.0`）时执行检查与测试，再分别在 Linux 和 macOS 上构建。两个平台均成功后发布到 [GitHub Releases](https://github.com/hpeng526/dishwasher-assistant/releases)。普通分支可手动运行，仅上传构建产物。登录 GitHub 后，在成功的运行页下方找到 Artifacts。
+[GitHub Actions](../../actions/workflows/mobile.yml) 在推送版本标签（如 `v1.0.0`）时执行检查与测试，再分别在 Linux 和 macOS 上构建。两个平台均成功后发布到 [GitHub Releases](https://github.com/hpeng526/dishwasher-assistant/releases)。普通分支可手动运行，仅上传构建产物。修改 main 上的 Android 应用构建配置或签名脚本会自动测试并构建 Android 包，不发布。登录 GitHub 后，在成功的运行页下方找到 Artifacts。
 
-- **dishwasher-android-test** 包含 APK，适用于 ARM64 Android 8.1 以上。Release 模式使用临时调试签名，仅供测试。不同运行间签名可能变化，覆盖安装失败时需先卸载旧测试版。
+- **dishwasher-android-release** 包含正式签名的 APK，适用于 ARM64 Android 8.1 以上。从 v1.0.2 或更早的临时签名测试版迁移，请先备份必要数据并卸载旧版。卸载会清除应用本地数据。此后同签名的新版本可直接覆盖安装。
 - **dishwasher-ios-unsigned-ipa** 包含未签名的 `dishwasher-unsigned.ipa`，内部为 `Payload/Runner.app`。先解压 Actions 下载的外层 ZIP，再根据设备和开发团队配置签名。不要直接安装未签名 IPA。
 - **dishwasher-ios-unsigned** 包含未签名的 Runner.app，面向 iOS 13 以上，不能直接安装到 iPhone。真机调试需要在 Mac 上打开 ios/Runner.xcworkspace，选择开发团队和可用的 Bundle ID，在 Xcode 中运行。商店或 TestFlight 发布需要相应的 Apple 开发者资质和签名配置。
 
@@ -29,10 +29,20 @@ flutter pub get
 flutter analyze
 flutter test
 flutter run
-flutter build apk --release
+flutter build apk --release --target-platform android-arm64  # 未签名
 # 在 macOS 上
 flutter build ios --release --no-codesign
 ```
+
+## Android 发布签名
+
+将本项目的密钥库和凭据配置为四个 GitHub Actions 仓库 Secrets，请加密备份原始密钥及密码。不要将密钥或配置值提交到 Git。
+
+- `ANDROID_KEYSTORE_BASE64` 为 JKS 文件的 Base64 内容。
+- `ANDROID_KEYSTORE_PASSWORD` 为密钥库密码。
+- `ANDROID_KEY_ALIAS` 和 `ANDROID_KEY_PASSWORD` 为密钥别名和密码。
+
+仅签名步骤读取这些值。在 Linux 上设置上述变量和 `ANDROID_HOME` 后也可运行 `bash tool/sign_android.sh`。脚本对齐 APK、签名并验签，仅在成功后输出 `build/signed/app-release.apk`。缺少配置或验签失败会阻止发布。开发调试仍可直接使用 `flutter run`。
 
 ## 工作原理
 

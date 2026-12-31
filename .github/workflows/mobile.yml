@@ -2,6 +2,9 @@ name: Mobile
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    # Test signing changes without publishing. GitHub ignores paths for tags.
+    paths: ['android/app/build.gradle.kts', 'tool/sign_android.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -53,12 +56,20 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build apk --release --target-platform android-arm64 --build-name=${{ needs.test.outputs.version }} --build-number=${{ github.run_number }}
+      - name: Sign and verify Android release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: bash tool/sign_android.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: dishwasher-android-test
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: dishwasher-android-release
+          path: build/signed/app-release.apk
           if-no-files-found: error
   ios:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     needs: test
     timeout-minutes: 35
@@ -129,5 +140,5 @@ jobs:
           opts=()
           if [[ "$tag" == *-* ]]; then opts+=(--prerelease); fi
           gh release create "$tag" --verify-tag --title "洗碗机助手 $tag" "${opts[@]}" \
-            --notes 'Android 为 ARM64 测试包。iOS IPA 未签名，需自行签名或使用兼容的安装工具。支持通过 apps.json 订阅。' \
+            --notes 'Android 为 ARM64 正式签名包。首次从 v1.0.2 或更早测试版升级，请先备份必要数据并卸载旧版。iOS IPA 未签名，需自行签名或使用兼容的安装工具。支持通过 apps.json 订阅。' \
             "Dishwasher-$tag-android-arm64.apk" "Dishwasher-$tag-ios-unsigned.ipa" apps.json icon.png

@@ -52,3 +52,9 @@ app.*.map.json
 *.mobileprovision
 .env
 Runner-unsigned.zip
+
+# Local Android signing material
+*.jks
+*.keystore
+github-secrets.txt
+.dishwasher-android-signing/
